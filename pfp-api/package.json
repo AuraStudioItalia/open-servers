@@ -1,0 +1,23 @@
+{
+  "name": "pfp-api",
+  "version": "1.0.0",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "description": "",
+  "dependencies": {
+    "cors": "^2.8.6",
+    "express": "^5.2.1",
+    "firebase-admin": "^13.8.0",
+    "multer": "^2.1.1",
+    "sharp": "^0.34.5"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  }
+}
