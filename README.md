@@ -130,7 +130,7 @@ Gestisce le azioni del social che devono restare coerenti anche con molti utenti
 | `DELETE` | `/verse/{postId}/vote` | ritira il voto | — |
 | `POST` | `/verse/{postId}/comments` | commenta | `{ "contenuto": "..." }` |
 | `DELETE` | `/verse/{postId}/comments/{commentId}` | elimina un commento | — |
-| `POST` | `/verse/{postId}/comments/{commentId}/replies` | risponde a un commento | `{ "contenuto": "..." }` |
+| `POST` | `/verse/{postId}/comments/{commentId}/replies` | risponde a un commento o, con `parentId`, a un'altra risposta | `{ "contenuto": "...", "parentId": "..." }` (`parentId` facoltativo) |
 | `DELETE` | `/verse/{postId}/comments/{commentId}/replies/{replyId}` | elimina una risposta | — |
 | `POST` / `DELETE` | `/users/{uid}/follow` | segue / smette di seguire | — |
 | `POST` | `/admin/recount/{postId}` | ricalcola i contatori di un post (solo admin) | — |

@@ -20,6 +20,7 @@ const ALLOWED_ORIGINS = [
 
 const MAX_TEXT = 500;
 const MAX_URL = 2048;
+const MAX_REPLY_DEPTH = 20;
 const POLL_MIN_OPTIONS = 2;
 const POLL_MAX_OPTIONS = 4;
 const POLL_MAX_OPTION_TEXT = 50;
@@ -776,8 +777,15 @@ async function deleteComment(env, uid, postId, commentId) {
   return result;
 }
 
+// Le risposte stanno tutte in commenti/{id}/risposte. L'annidamento è in "path": gli id
+// delle risposte antenate, dalla più lontana al genitore diretto (vuoto = risponde al commento).
+// Così il ramo resta ricostruibile anche se una risposta intermedia viene eliminata.
 async function createReply(env, uid, postId, commentId, body) {
   const text = cleanText(body.contenuto);
+  const parentId = body.parentId ?? null;
+  if (parentId !== null && (typeof parentId !== "string" || !ID_RE.test(parentId))) {
+    throw new HttpError(400, "Risposta non valida");
+  }
   const author = await authorProfile(env, uid);
   const id = newId();
   const commentPath = `verse/${postId}/commenti/${commentId}`;
@@ -787,11 +795,20 @@ async function createReply(env, uid, postId, commentId, body) {
     runTransaction(env, async (tx) => {
       const comment = await txGetDoc(env, tx, commentPath);
       if (!comment) throw new HttpError(404, "Commento non trovato");
-      const writes = [createWrite(replyPath, { ...author, uid, contenuto: text }, ["timestamp"])];
-      if (comment.uid !== uid) {
-        writes.push(notifWrite(author, comment.uid, uid, "comment", postId));
+      let target = comment;
+      let path = [];
+      if (parentId !== null) {
+        target = await txGetDoc(env, tx, `${commentPath}/risposte/${parentId}`);
+        if (!target) throw new HttpError(404, "Risposta non trovata");
+        const above = Array.isArray(target.path) ? target.path : [];
+        // Oltre la profondità massima si resta allo stesso livello della risposta citata
+        path = above.length < MAX_REPLY_DEPTH ? [...above, parentId] : above;
       }
-      return { writes, result: { id } };
+      const writes = [createWrite(replyPath, { ...author, uid, contenuto: text, path }, ["timestamp"])];
+      if (target.uid && target.uid !== uid) {
+        writes.push(notifWrite(author, target.uid, uid, "reply", postId));
+      }
+      return { writes, result: { id, path } };
     })
   );
 }
