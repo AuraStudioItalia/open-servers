@@ -19,11 +19,18 @@ const ALLOWED_ORIGINS = [
 ];
 
 const MAX_TEXT = 500;
+const MAX_URL = 2048;
+const POLL_MIN_OPTIONS = 2;
+const POLL_MAX_OPTIONS = 4;
+const POLL_MAX_OPTION_TEXT = 50;
+const POLL_DAYS = [1, 3, 7];
+const DAY_MS = 24 * 60 * 60 * 1000;
 const ID = "([A-Za-z0-9_-]{1,128})";
 const ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 
 const R = {
   me: /^\/me$/,
+  posts: /^\/verse$/,
   post: new RegExp(`^/verse/${ID}$`),
   like: new RegExp(`^/verse/${ID}/like$`),
   repost: new RegExp(`^/verse/${ID}/repost$`),
@@ -249,6 +256,7 @@ function toFirestoreValue(v) {
   if (typeof v === "number") {
     return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
   }
+  if (v instanceof Date) return { timestampValue: v.toISOString() };
   if (Array.isArray(v)) return { arrayValue: { values: v.map(toFirestoreValue) } };
   if (typeof v === "object") return { mapValue: { fields: toFields(v) } };
   throw new Error("Tipo non supportato");
@@ -296,6 +304,27 @@ async function listDocs(env, collectionPath) {
     pageToken = data.nextPageToken || "";
   } while (pageToken);
   return out;
+}
+
+// Username dell'utente secondo /nicknames, che è l'unica fonte affidabile:
+// users.username è modificabile liberamente dal client
+async function usernameOf(env, uid) {
+  const token = await getGoogleAccessToken(env);
+  const res = await fetch(`${API_BASE}:runQuery`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: "nicknames" }],
+        where: { fieldFilter: { field: { fieldPath: "uid" }, op: "EQUAL", value: { stringValue: uid } } },
+        limit: 1,
+      },
+    }),
+  });
+  if (!res.ok) throw new Error("Lettura username fallita: " + res.status);
+  const rows = await res.json();
+  const doc = rows.find((r) => r.document)?.document;
+  return doc ? idOf(doc.name) : "";
 }
 
 // Lettura dentro una transazione (ottiene il lock sul documento)
@@ -456,6 +485,44 @@ function cleanText(v, allowEmpty = false) {
   return t;
 }
 
+// URL di un media: solo https e senza caratteri che possano uscire da un attributo
+// HTML o da una stringa JS (le pagine lo inseriscono in un onclick)
+function cleanMediaUrl(v, hostOk) {
+  if (v === null || v === undefined || v === "") return null;
+  if (typeof v !== "string" || v.length > MAX_URL || /[\s'"<>\\`]/.test(v)) {
+    throw new HttpError(400, "URL non valido");
+  }
+  let url;
+  try {
+    url = new URL(v);
+  } catch {
+    throw new HttpError(400, "URL non valido");
+  }
+  if (url.protocol !== "https:" || url.username || url.password || !hostOk(url.hostname)) {
+    throw new HttpError(400, "URL non valido");
+  }
+  return v;
+}
+
+const isPostImageHost = (h) => h === "verse-images-api.aurastudioitalia.it";
+const isGiphyHost = (h) => h === "giphy.com" || h.endsWith(".giphy.com");
+
+// Sondaggio: dal client arrivano solo opzioni e durata, il resto lo decide il server
+function cleanPoll(poll) {
+  if (poll === null || poll === undefined) return null;
+  if (typeof poll !== "object" || !Array.isArray(poll.options)) throw new HttpError(400, "Sondaggio non valido");
+  if (poll.options.length < POLL_MIN_OPTIONS || poll.options.length > POLL_MAX_OPTIONS) {
+    throw new HttpError(400, `Il sondaggio deve avere da ${POLL_MIN_OPTIONS} a ${POLL_MAX_OPTIONS} opzioni`);
+  }
+  const options = poll.options.map((o) => {
+    const t = typeof o === "string" ? o.trim() : "";
+    if (!t || t.length > POLL_MAX_OPTION_TEXT) throw new HttpError(400, "Opzione del sondaggio non valida");
+    return t;
+  });
+  if (!POLL_DAYS.includes(poll.days)) throw new HttpError(400, "Durata del sondaggio non valida");
+  return { options, tally: {}, totalVotes: 0, expires: new Date(Date.now() + poll.days * DAY_MS) };
+}
+
 async function readJson(request) {
   try {
     return await request.json();
@@ -466,12 +533,15 @@ async function readJson(request) {
 
 // Dati pubblici dell'autore, letti dal server (mai dal client)
 async function authorProfile(env, uid) {
-  const p =
-    (await firestoreGet(env, `users/${uid}`, ["nome", "cognome", "username", "profileImage", "verified"])) || {};
+  const [profile, username] = await Promise.all([
+    firestoreGet(env, `users/${uid}`, ["nome", "cognome", "profileImage", "verified"]),
+    usernameOf(env, uid),
+  ]);
+  const p = profile || {};
   const name = `${p.nome || ""} ${p.cognome || ""}`.trim() || "Utente Aura";
   return {
     authorName: name,
-    username: p.username || "",
+    username,
     authorAvatar: p.profileImage || "",
     authorVerified: p.verified === true,
   };
@@ -531,6 +601,39 @@ async function setReaction(env, uid, postId, kind, on) {
       };
     })
   );
+}
+
+// ============================================================
+// Nuovo post. Autore, contatori e data li decide sempre il server.
+// Le citazioni passano da /verse/{id}/quote, che aggiorna anche l'originale.
+// ============================================================
+
+async function createPost(env, uid, body) {
+  if (!body || typeof body !== "object") throw new HttpError(400, "Richiesta non valida");
+  const text = cleanText(body.contenuto ?? "", true);
+  const gifUrl = cleanMediaUrl(body.gifUrl, isGiphyHost);
+  const postImage = cleanMediaUrl(body.postImage, isPostImageHost);
+  const poll = cleanPoll(body.poll);
+  if (!text && !gifUrl && !postImage && !poll) throw new HttpError(400, "Post vuoto");
+
+  const author = await authorProfile(env, uid);
+  const id = newId();
+  const post = {
+    ...author,
+    proprietario: uid,
+    contenuto: text,
+    likesCount: 0,
+    commentsCount: 0,
+    repostsCount: 0,
+    views: 0,
+    pinned: false,
+    ...(gifUrl && { gifUrl }),
+    ...(postImage && { postImage }),
+    ...(poll && { poll }),
+  };
+
+  await commitWrites(env, [createWrite(`verse/${id}`, post, ["timestamp"])]);
+  return { id };
 }
 
 // ============================================================
@@ -984,6 +1087,11 @@ export default {
           "nome", "cognome", "username", "profileImage", "verified", "badge",
         ]);
         return json({ uid, profile });
+      }
+
+      if (m === "POST" && R.posts.test(path)) {
+        const uid = await requireUser(request);
+        return json(await createPost(env, uid, await readJson(request)));
       }
 
       if ((p = path.match(R.post)) && m === "DELETE") {
