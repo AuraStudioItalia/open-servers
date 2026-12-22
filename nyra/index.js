@@ -2,7 +2,7 @@
 // URL: https://api-nyra-temp-cloudflare.aurastudio-italia.workers.dev/
 
 // ─── CONSTANTS ───────────────────────────────────────────────────────────────
-const DEFAULT_MODEL       = "openai/gpt-5-nano";
+const DEFAULT_MODEL       = "openai/gpt-6-luna";
 const DEFAULT_TEMPERATURE = 0.7;
 const MAX_TEMPERATURE     = 1.0;
 const MIN_TEMPERATURE     = 0.0;
@@ -11,6 +11,9 @@ const OPENROUTER_URL      = "https://openrouter.ai/api/v1/chat/completions";
 // Modelli ammessi: ogni altro valore di "model" viene rifiutato con 400.
 // Si può sostituire l'elenco con la variabile ALLOWED_MODELS (id separati da virgola).
 const DEFAULT_ALLOWED_MODELS = [DEFAULT_MODEL, "google/gemma-4-31b-it"];
+
+// Modelli ritirati: i client non ancora aggiornati che li chiedono ricevono il sostituto.
+const REPLACED_MODELS = new Map([["openai/gpt-5-nano", "openai/gpt-6-luna"]]);
 
 // Autenticazione: solo utenti Firebase del progetto Aura
 const FIREBASE_PROJECT_ID  = "myauraid-f03c6";
@@ -23,7 +26,7 @@ const ALLOWED_ROOT = "aurastudioitalia.it";
 const BASE_SYSTEM_PROMPTS = [
   {
     role: "system",
-    content: `Sei Nyra, un assistente virtuale avanzato sviluppato da Aura. (Aura Studio Italia) basata su GPT-5 Nano o Gemma 4. La tua lingua principale è l'italiano. Usa sempre il formato Markdown per le risposte.
+    content: `Sei Nyra, un assistente virtuale avanzato sviluppato da Aura. (Aura Studio Italia) basata su GPT-6 Luna o Gemma 4. La tua lingua principale è l'italiano. Usa sempre il formato Markdown per le risposte.
 
 FUNZIONI SPECIALI:
 1. CREAZIONE FILE: Se l'utente ti chiede di generare un documento, codice, o testo lungo che vorrebbe scaricare, racchiudi il contenuto in questo blocco: [FILE:estensione:nomefile] contenuto del file [/FILE].
@@ -210,7 +213,9 @@ function allowedModels(env) {
 function sanitizeModel(model, env) {
   const allowed = allowedModels(env);
   if (typeof model !== "string" || model.trim().length === 0) return allowed[0];
-  return allowed.includes(model.trim()) ? model.trim() : null;
+  const requested = model.trim();
+  const id = REPLACED_MODELS.get(requested) || requested;
+  return allowed.includes(id) ? id : null;
 }
 
 function sanitizeTemperature(temp) {

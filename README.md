@@ -82,7 +82,7 @@ Serve almeno `message` oppure un file.
 {
   "reply": "testo in Markdown",
   "updatedHistory": [ ... ],
-  "meta": { "model": "openai/gpt-5-nano", "temperature": 0.7 }
+  "meta": { "model": "openai/gpt-6-luna", "temperature": 0.7 }
 }
 ```
 `updatedHistory` va rimandato come `history` alla richiesta successiva.
@@ -110,7 +110,9 @@ Nyra può restituire file da scaricare racchiusi in blocchi `[FILE:estensione:no
 | Nome | Tipo | Obbligatorio | Significato |
 |---|---|---|---|
 | `API_KEY` | secret | sì | chiave API di OpenRouter |
-| `ALLOWED_MODELS` | variabile | no | id dei modelli OpenRouter ammessi, separati da virgola; il primo è quello predefinito. Se non è impostata, sono ammessi `openai/gpt-5-nano` (predefinito) e `google/gemma-4-31b-it` |
+| `ALLOWED_MODELS` | variabile | no | id dei modelli OpenRouter ammessi, separati da virgola; il primo è quello predefinito. Se non è impostata, sono ammessi `openai/gpt-6-luna` (predefinito) e `google/gemma-4-31b-it` |
+
+Il vecchio id `openai/gpt-5-nano` è ancora accettato nelle richieste: viene sostituito con `openai/gpt-6-luna`.
 
 ---
 
